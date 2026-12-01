@@ -11,6 +11,30 @@ HALF = config.HALF_DAY_HOURS
 EMPTY = config.EMPTY_MARK
 
 
+def _ratio(part, whole):
+    """
+    占比（百分数，如 23.3652 表示 23.3652%）。
+
+    小数位数由 config.RATIO_DECIMALS 控制（默认 4 位）。
+    分母为 0 时返回 0，不会抛异常。
+
+    精度说明：round(part / whole * 10**(d+2)) / 10**d
+      d=1 → 23.4        （旧行为）
+      d=4 → 23.3652     （现在）
+    """
+    try:
+        p = float(part or 0)
+        w = float(whole or 0)
+    except (TypeError, ValueError):
+        return 0
+    if not w:
+        return 0
+    d = int(getattr(config, 'RATIO_DECIMALS', 4) or 0)
+    d = max(0, min(6, d))
+    return round(p / w * (10 ** (d + 2))) / (10 ** d)
+
+
+
 # ================================================================ 项目库
 def project_map(active_only=False):
     sql = 'SELECT * FROM projects'
@@ -822,7 +846,10 @@ def my_status(user, month_str=None):
         rs = db.rows('SELECT status, rd_hours, nrd_hours FROM entries'
                      ' WHERE user_id = ? AND period_start = ?',
                      (user['id'], ps.isoformat()))
-        submitted = bool(rs) and all(r['status'] == '已提交' for r in rs)
+        # 与写入端保持一致：只要该期有任一记录处于「已提交」，就算已提交。
+        # （写入端 _period_submitted 用的是 any；这里若用 all，状态混杂的老库会出现
+        #  界面显示「待提交」但保存被拒的矛盾情况。）
+        submitted = bool(rs) and any(r['status'] == '已提交' for r in rs)
         hours = round(sum((r['rd_hours'] or 0) + (r['nrd_hours'] or 0) for r in rs), 1)
         editable, reason = _fill_state(user, ps, pe)
         periods.append({
@@ -985,7 +1012,8 @@ def period_status(value=None):
         days = len({r['work_date'] for r in rs})
         workdays = sum(1 for d in info['days'] if datex.is_workday(d))
         hours = round(sum((r['rd_hours'] or 0) + (r['nrd_hours'] or 0) for r in rs), 1)
-        submitted = bool(rs) and all(r['status'] == '已提交' for r in rs)
+        # 同上：与写入端一致，任一记录已提交即视为已提交（否则会误催办已锁定的人）
+        submitted = bool(rs) and any(r['status'] == '已提交' for r in rs)
         out.append({
             'userId': u['id'], 'name': u['name'], 'jobTitle': u['job_title'] or '',
             'days': days, 'workdays': workdays, 'items': len(rs),
@@ -1115,7 +1143,7 @@ def month_summary(month_str=None, exclude_ids=None):
             'leave': round(p['leave'], 1),
             'days': len(p['days']), 'quotaDays': p['quotaDays'],
             'rate': round(len(p['days']) / p['quotaDays'] * 100) if p['quotaDays'] else 0,
-            'rdRatio': round(p['rd'] / total * 1000) / 10 if total else 0,
+            'rdRatio': _ratio(p['rd'], total),
         })
     person_rows.sort(key=lambda x: x['name'])
 
@@ -1127,9 +1155,9 @@ def month_summary(month_str=None, exclude_ids=None):
             'code': v['code'], 'name': v['name'], 'people': len(v['people']),
             'rd': round(v['rd'], 1), 'nrd': round(v['nrd'], 1),
             'total': round(p_total, 1),
-            'rdRatio': round(v['rd'] / p_total * 1000) / 10 if p_total else 0,
-            'ratioOfMonthTotal': round(v['rd'] / total_hours * 1000) / 10 if total_hours else 0,
-            'ratioOfMonthRd': round(v['rd'] / rd_total * 1000) / 10 if rd_total else 0,
+            'rdRatio': _ratio(v['rd'], p_total),
+            'ratioOfMonthTotal': _ratio(v['rd'], total_hours),
+            'ratioOfMonthRd': _ratio(v['rd'], rd_total),
             'times': v['times'],
         })
     project_rows.sort(key=lambda x: -x['rd'])
@@ -1147,8 +1175,8 @@ def month_summary(month_str=None, exclude_ids=None):
         'breakdown': {
             'rdHours': round(rd_total, 1), 'nrdHours': round(nrd_total, 1),
             'totalHours': round(total_hours, 1),
-            'rdRatio': round(rd_total / total_hours * 1000) / 10 if total_hours else 0,
-            'nrdRatio': round(nrd_total / total_hours * 1000) / 10 if total_hours else 0,
+            'rdRatio': _ratio(rd_total, total_hours),
+            'nrdRatio': _ratio(nrd_total, total_hours),
         },
         'stats': {
             'headcount': sum(1 for p in person_rows if p['total'] > 0),
@@ -1156,7 +1184,7 @@ def month_summary(month_str=None, exclude_ids=None):
             'rows': len(detail),
             'rdTotal': round(rd_total, 1), 'nrdTotal': round(nrd_total, 1),
             'totalHours': round(total_hours, 1),
-            'rdRatio': round(rd_total / total_hours * 1000) / 10 if total_hours else 0,
+            'rdRatio': _ratio(rd_total, total_hours),
             'projectCount': len(project_rows),
             'projectPeople': len(project_people),
             'leaveTotal': round(sum(p['leave'] for p in person_rows), 1),
@@ -1209,15 +1237,14 @@ def _year_by_month(user_row, year):
             'items': items, 'days': days, 'workdays': workdays,
             'active': active,
             'rate': (min(100, round(days / workdays * 100)) if workdays else 0),
-            'rdRatio': round(rd / (rd + nrd) * 1000) / 10 if (rd + nrd) else 0,
+            'rdRatio': _ratio(rd, rd + nrd),
         })
     return months, {
         'rd': round(tot_rd, 1), 'nrd': round(tot_nrd, 1),
         'total': round(tot_rd + tot_nrd, 1),
         'days': int(tot_days), 'workdays': int(tot_workdays), 'items': int(tot_items),
         'rate': (min(100, round(tot_days / tot_workdays * 100)) if tot_workdays else 0),
-        'rdRatio': round(tot_rd / (tot_rd + tot_nrd) * 1000) / 10
-                   if (tot_rd + tot_nrd) else 0,
+        'rdRatio': _ratio(tot_rd, tot_rd + tot_nrd),
         'firstMonth': first_ym, 'currentMonth': cur_ym,
     }
 
@@ -1240,7 +1267,7 @@ def _year_projects(user_id, year):
     out = [{
         'code': k[0], 'name': k[1], 'rd': v['rd'], 'times': v['times'],
         'monthCount': len(v['months']),
-        'ratio': round(v['rd'] / tot * 1000) / 10 if tot else 0,
+        'ratio': _ratio(v['rd'], tot),
     } for k, v in agg.items()]
     out.sort(key=lambda x: -x['rd'])
     return out
@@ -1306,8 +1333,7 @@ def year_overview(year):
             'total': round(tot_rd + tot_nrd, 1),
             'days': tot_days, 'workdays': tot_workdays,
             'rate': (min(100, round(tot_days / tot_workdays * 100)) if tot_workdays else 0),
-            'rdRatio': round(tot_rd / (tot_rd + tot_nrd) * 1000) / 10
-                       if (tot_rd + tot_nrd) else 0,
+            'rdRatio': _ratio(tot_rd, tot_rd + tot_nrd),
         },
     }
 

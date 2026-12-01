@@ -46,6 +46,10 @@ _piptmp/
 .pytest_cache/
 .mypy_cache/
 
+# 交付产物（安装包/绿色版，用 Releases 发布）
+交付_*/
+_dist/
+
 # ---------------- 打包产物（用 Release 或网盘发布，不进库）----------------
 # 安装包与绿色版各 12MB，放 git 会让仓库迅速膨胀且无法 diff
 *.exe

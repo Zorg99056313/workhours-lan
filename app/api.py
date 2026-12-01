@@ -58,7 +58,7 @@ def _lan_addresses():
 
 # ================================================================ 各个接口
 def h_ping(ctx, q, body):
-    return {'ok': True, 'name': config.SERVER_NAME, 'version': '1.4.0',
+    return {'ok': True, 'name': config.SERVER_NAME, 'version': '1.5.3',
             'time': datex.now_str(), 'lanAddresses': _lan_addresses(),
             'monthCycleStartDay': datex.cycle_start_day(),
             'currentMonth': datex.month_key(date.today())}

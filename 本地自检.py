@@ -382,6 +382,28 @@ def main():
     check(pv['stats']['fillRate'] == 100, '填写率 %s%%（按天数）' % pv['stats']['fillRate'])
     check(all('days' in x and 'quotaDays' in x for x in pv['perPerson']), '人员汇总含天数口径')
 
+    # v1.5.3：占比精确到 4 位小数（原来是 1 位，存在归集误差）
+    def _dp(x):
+        s = repr(x)
+        return -1 if ('e' in s or 'E' in s) else (len(s.split('.')[1]) if '.' in s else 0)
+
+    ratios = ([p['rdRatio'] for p in pv['perPerson']]
+              + [p['rdRatio'] for p in pv['perProject']]
+              + [p['ratioOfMonthTotal'] for p in pv['perProject']]
+              + [bd.get('rdRatio', 0), bd.get('nrdRatio', 0)])
+    check(max([_dp(x) for x in ratios] or [0]) >= 2,
+          '占比保留到小数点后 2 位以上（实际最多 %d 位）' % max([_dp(x) for x in ratios] or [0]),
+          ratios[:5])
+    check(all(_dp(x) <= 4 for x in ratios), '占比不超过 4 位小数',
+          [x for x in ratios if _dp(x) > 4])
+    # 精度误差：手算与接口值差必须 < 0.0001 个百分点
+    pp_total = sum(p['total'] for p in pv['perPerson'])
+    if pv['perProject'] and pp_total:
+        manual = pv['perProject'][0]['rd'] / pp_total * 100
+        got = pv['perProject'][0]['ratioOfMonthTotal']
+        check(abs(manual - got) <= 0.0001,
+              '占全月比例误差 ≤0.0001（手算 %.6f vs 接口 %s）' % (manual, got))
+
     code, r = call('POST', '/api/admin/report', {'month': MONTH}, admin)
     check(code == 200 and r['data']['fileName'], '一键生成成功')
     gen = r['data']
@@ -415,6 +437,11 @@ def main():
     check(h2 == ['姓名', '岗位', '研发工时', '非研发工时', '合计工时', '研发占比',
                  '应出勤天数', '实填天数', '填写率'], '人员汇总表头（9 列，无加班）：%s' % h2)
     check(ws2.cell(ws2.max_row, 9).value == 1, '合计填写率 100%')
+    # v1.5.3：占比精确到小数点后 4 位；填写率仍是整数百分比
+    check(ws2.cell(3, 6).number_format == '0.0000%',
+          '人员汇总「研发占比」显示 4 位小数（%s）' % ws2.cell(3, 6).number_format)
+    check(ws2.cell(3, 9).number_format == '0%',
+          '人员汇总「填写率」仍为整数百分比（%s）' % ws2.cell(3, 9).number_format)
 
     ws3 = wb['项目汇总']
     tot3 = None
@@ -502,6 +529,9 @@ def main():
     print('\n=== 24. 加班统计已移除 / 长项目名显示 ===')
     _check_overtime_removed()
     _check_long_name_display()
+
+    print('\n=== 25. 升级不动老数据（多用户 / 跨月历史）===')
+    _check_upgrade_preserves_data()
 
 
 def _check_submit_lock(tokens, admin, pids):
@@ -913,6 +943,132 @@ def _check_aux_person(admin, pids, tokens):
                    tokens['lina'])
     check(code == 422 and any('至少 6 个字' in m for m in msgs(r)),
           '研发人员的非研发写「盘库」仍被拦（规则未变）', (code, msgs(r)))
+
+
+def _check_upgrade_preserves_data():
+    """
+    升级到新版本时，已有用户 / 密码 / 历史工时必须原样保留。
+
+    做法：造一个「老设备」数据库（多用户、9 个月历史、种类齐全），
+    把所有业务数据的指纹记下来；让新代码打开它（等同升级启动），再比对指纹。
+    """
+    import hashlib
+    import json as _json
+    import threading as _th
+
+    from app import auth, datex, db
+
+    old_path = config.DB_PATH
+    new_path = os.path.join(TMP, 'legacy.db')
+    if os.path.exists(new_path):
+        os.remove(new_path)
+
+    def _fp():
+        """关键业务数据指纹：用户 / 项目 / 工时条目 / 凭据"""
+        out = {}
+        for tbl in ('users', 'projects', 'entries'):
+            rows = db.rows('SELECT * FROM %s ORDER BY id' % tbl)
+            blob = _json.dumps([{k: r[k] for k in sorted(r.keys())} for r in rows],
+                               ensure_ascii=False, sort_keys=True, default=str)
+            out[tbl] = (len(rows), hashlib.sha256(blob.encode('utf-8')).hexdigest()[:24])
+        pw = db.rows('SELECT id, username, password_hash, salt FROM users ORDER BY id')
+        out['cred'] = (len(pw), hashlib.sha256(
+            _json.dumps(pw, ensure_ascii=False, sort_keys=True, default=str)
+            .encode('utf-8')).hexdigest()[:24])
+        return out
+
+    try:
+        config.DB_PATH = new_path
+        db._local = _th.local()
+        db.init_db()
+        conn = db.connect()
+
+        people = [('u_lina', '李娜', 'member', '研发人员', 1),
+                  ('u_wang', '王强', 'member', '研发人员', 1),
+                  ('u_sun', '孙丽', 'member', '辅助人员', 1),
+                  ('u_zhou', '周伟', 'member', '研发人员', 1),
+                  ('u_wu', '吴浩', 'member', '辅助人员', 1)]
+        for un, nm, role, ptype, track in people:
+            salt = auth.new_salt()
+            conn.execute(
+                'INSERT INTO users (username, name, job_title, dept, role, person_type,'
+                ' password_hash, salt, week_quota, active, track_hours, must_change_pwd,'
+                ' created_at, updated_at)'
+                ' VALUES (?,?,?,?,?,?,?,?,10,1,?,0,?,?)',
+                (un, nm, '工程师', '技术中心', role, ptype,
+                 auth.hash_password('legacypw', salt), salt, track,
+                 '2026-03-01 09:00:00', '2026-03-01 09:00:00'))
+        conn.execute('INSERT INTO projects (code, name, ptype, status, active, sort,'
+                     " remark, created_at) VALUES ('RD-L-01','老项目甲','研发','进行中',1,0,'','2026-03-01')")
+        conn.commit()
+
+        pid = db.one("SELECT id FROM projects WHERE code='RD-L-01'")['id']
+        uid = {r['username']: r['id'] for r in db.rows('SELECT id, username FROM users')}
+        n = 0
+        for ym in ['%04d-%02d' % (2026, m) for m in range(3, 12)]:
+            for ps, pe in datex.periods_for_month(ym):
+                for un, nm, role, ptype, track in people:
+                    for d in datex.period_days(ps, pe):
+                        if not datex.is_workday(d):
+                            wt, hrs, p, code, pname = '休假', 0, None, '', ''
+                            content = '周末休息'
+                        elif ptype == '辅助人员':
+                            wt, hrs, p, code, pname = '非研发', 8, None, '', ''
+                            content = '部门行政管理事务'
+                        else:
+                            wt, hrs = ('研发', 7.5) if n % 2 else ('非研发', 8)
+                            p, code, pname = (pid, 'RD-L-01', '老项目甲') if wt == '研发' \
+                                else (None, '', '')
+                            content = '调试老项目参数并输出比对结论' if wt == '研发' \
+                                else '参加部门周会与项目进度对齐'
+                        conn.execute(
+                            'INSERT INTO entries (user_id, work_date, seq, work_type,'
+                            " work_kind, project_id, hours, rd_hours, nrd_hours, content,"
+                            ' period_start, period_end, month, status, snap_name,'
+                            ' snap_title, proj_code, proj_name, updated_at)'
+                            " VALUES (?,?,?,?,'正常',?,?,?,?,?,?,?,?,'已提交',?,?,?,?,?)",
+                            (uid[un], d.isoformat(), 0, wt, p, hrs,
+                             hrs if wt == '研发' else 0, hrs if wt == '非研发' else 0,
+                             content, ps.isoformat(), pe.isoformat(),
+                             datex.month_key(d), nm, '工程师', code, pname,
+                             '2026-11-30 10:00:00'))
+                        n += 1
+        conn.commit()
+
+        before = _fp()
+        check(before['entries'][0] > 500,
+              '老库已灌入 %d 条历史工时' % before['entries'][0])
+
+        # 关键动作：新代码打开老库（等同升级后的首次启动）
+        db.init_db()
+        after = _fp()
+
+        for tbl in ('users', 'projects', 'entries', 'cred'):
+            check(before[tbl][0] == after[tbl][0],
+                  '%s 行数不变（%d）' % (tbl, before[tbl][0]),
+                  (before[tbl][0], after[tbl][0]))
+            check(before[tbl][1] == after[tbl][1],
+                  '%s 内容逐字节一致（指纹相同）' % tbl)
+
+        # 老账号密码照旧可用
+        from app import auth as _auth
+        u = db.one("SELECT * FROM users WHERE username='u_lina'")
+        ok, _ = _auth.login('u_lina', 'legacypw')
+        check(ok is not None, '老账号用原密码可登录')
+
+        # 人员性质等新字段没被重置
+        u2 = db.one("SELECT person_type FROM users WHERE username='u_sun'")
+        check(u2['person_type'] == '辅助人员', '辅助人员性质保留',
+              u2['person_type'])
+    except Exception as e:
+        check(False, '升级保数据测试执行失败：%s' % e)
+    finally:
+        config.DB_PATH = old_path
+        db._local = _th.local()
+        try:
+            db.init_db()
+        except Exception:
+            pass
 
 
 def _check_month_migration():

@@ -162,7 +162,7 @@ def make_month_workbook(data):
         ws2.cell(row=r, column=9, value=(p['rate'] or 0) / 100.0)
         ws2.cell(row=r, column=10, value=p.get('ot', 0))
         _style_row(ws2, r, 10, fill=(ZEBRA_FILL if idx % 2 == 1 else None))
-        ws2.cell(row=r, column=6).number_format = '0.0%'
+        ws2.cell(row=r, column=6).number_format = '0.0000%'
         ws2.cell(row=r, column=9).number_format = '0%'
         ws2.row_dimensions[r].height = 20
 
@@ -178,7 +178,7 @@ def make_month_workbook(data):
     ws2.cell(row=t2r, column=8, value=st['daysTotal'])
     ws2.cell(row=t2r, column=9, value=(st['fillRate'] or 0) / 100.0)
     _style_row(ws2, t2r, 9, font=TOTAL_FONT, fill=TOTAL_FILL, border=TOTAL_BORDER)
-    ws2.cell(row=t2r, column=6).number_format = '0.0%'
+    ws2.cell(row=t2r, column=6).number_format = '0.0000%'
     ws2.cell(row=t2r, column=9).number_format = '0%'
     ws2.row_dimensions[t2r].height = 22
 
@@ -208,8 +208,8 @@ def make_month_workbook(data):
         ws3.cell(row=r, column=9, value=p['times'])
         _style_row(ws3, r, 9, fill=(ZEBRA_FILL if idx % 2 == 1 else None))
         ws3.cell(row=r, column=2).alignment = LEFT_WRAP
-        ws3.cell(row=r, column=7).number_format = '0.0%'
-        ws3.cell(row=r, column=8).number_format = '0.0%'
+        ws3.cell(row=r, column=7).number_format = '0.0000%'
+        ws3.cell(row=r, column=8).number_format = '0.0000%'
         ws3.row_dimensions[r].height = 20
 
     # 合计行严格按"列"求和，不再混入全月口径（否则 G/H 两列会错位）
@@ -228,8 +228,8 @@ def make_month_workbook(data):
              value=(tot_rd / bd['totalHours']) if bd['totalHours'] else 0)
     ws3.cell(row=t3r, column=9, value=sum(p['times'] for p in data['perProject']))
     _style_row(ws3, t3r, 9, font=TOTAL_FONT, fill=TOTAL_FILL, border=TOTAL_BORDER)
-    ws3.cell(row=t3r, column=7).number_format = '0.0%'
-    ws3.cell(row=t3r, column=8).number_format = '0.0%'
+    ws3.cell(row=t3r, column=7).number_format = '0.0000%'
+    ws3.cell(row=t3r, column=8).number_format = '0.0000%'
     ws3.row_dimensions[t3r].height = 22
 
     if data['perProject']:
@@ -260,7 +260,7 @@ def make_month_workbook(data):
         _style_row(ws3, r, 3, fill=SUB_FILL if i == 0 else None)
         ws3.cell(row=r, column=1).alignment = LEFT
         ws3.cell(row=r, column=2).number_format = '0.##'
-        ws3.cell(row=r, column=3).number_format = '0.0%'
+        ws3.cell(row=r, column=3).number_format = '0.0000%'
         ws3.row_dimensions[r].height = 20
 
     note_r = base + 5
@@ -514,7 +514,7 @@ def make_year_workbook(ledger):
             for ci, v in enumerate(vals, start=1):
                 ws.cell(row=r, column=ci, value=v)
             _style_row(ws, r, 10, fill=(ZEBRA_FILL if idx % 2 == 1 else None))
-            ws.cell(row=r, column=7).number_format = '0.0%'
+            ws.cell(row=r, column=7).number_format = '0.0000%'
             ws.cell(row=r, column=10).number_format = '0%'
             ws.row_dimensions[r].height = 20
 
@@ -526,7 +526,7 @@ def make_year_workbook(ledger):
         for ci, v in enumerate(vals, start=1):
             ws.cell(row=tr, column=ci, value=v)
         _style_row(ws, tr, 10, font=TOTAL_FONT, fill=TOTAL_FILL, border=TOTAL_BORDER)
-        ws.cell(row=tr, column=7).number_format = '0.0%'
+        ws.cell(row=tr, column=7).number_format = '0.0000%'
         ws.cell(row=tr, column=10).number_format = '0%'
         ws.row_dimensions[tr].height = 22
         if ledger['rows']:
@@ -549,7 +549,7 @@ def make_year_workbook(ledger):
         for ci, v in enumerate(vals, start=1):
             ws.cell(row=r, column=ci, value=v)
         _style_row(ws, r, 8, fill=(ZEBRA_FILL if idx % 2 == 1 else None))
-        ws.cell(row=r, column=5).number_format = '0.0%'
+        ws.cell(row=r, column=5).number_format = '0.0000%'
         ws.cell(row=r, column=8).number_format = '0%'
         ws.row_dimensions[r].height = 20
 
@@ -560,7 +560,7 @@ def make_year_workbook(ledger):
     for ci, v in enumerate(vals, start=1):
         ws.cell(row=tr, column=ci, value=v)
     _style_row(ws, tr, 8, font=TOTAL_FONT, fill=TOTAL_FILL, border=TOTAL_BORDER)
-    ws.cell(row=tr, column=5).number_format = '0.0%'
+    ws.cell(row=tr, column=5).number_format = '0.0000%'
     ws.cell(row=tr, column=8).number_format = '0%'
     ws.row_dimensions[tr].height = 22
 
@@ -583,7 +583,7 @@ def make_year_workbook(ledger):
         ws2.cell(row=r, column=5, value=p['monthCount'])
         _style_row(ws2, r, 5, fill=(ZEBRA_FILL if idx % 2 == 1 else None))
         ws2.cell(row=r, column=2).alignment = LEFT_WRAP
-        ws2.cell(row=r, column=4).number_format = '0.0%'
+        ws2.cell(row=r, column=4).number_format = '0.0000%'
         ws2.row_dimensions[r].height = 20
 
     return wb
