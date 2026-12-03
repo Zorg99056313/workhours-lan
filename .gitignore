@@ -46,6 +46,9 @@ _piptmp/
 .pytest_cache/
 .mypy_cache/
 
+# Office/WPS 打开文档时产生的临时锁文件
+~\$*
+
 # 交付产物（安装包/绿色版，用 Releases 发布）
 交付_*/
 _dist/
