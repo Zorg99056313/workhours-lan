@@ -342,6 +342,7 @@ def h_admin_preview(ctx, q, body):
         'perPerson': data['perPerson'],
         'perProject': data['perProject'],
         'perProjectPerson': data.get('perProjectPerson') or [],
+        'ratioMatrix': data.get('ratioMatrix') or {},
         'detailSample': data['detail'][:20],
         'periods': report.month_period_rows(month, excl),
         'months': _available_months(),

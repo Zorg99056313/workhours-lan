@@ -1191,6 +1191,36 @@ def month_summary(month_str=None, exclude_ids=None):
     project_person_rows.sort(
         key=lambda x: (proj_order.get((x['code'], x['name']), 999), -x['rd']))
 
+    # ---------------- 人员 × 项目 占比矩阵（行=人，列=项目） ----------------
+    # 单元格 = 该人在该项目的研发工时 ÷ 该人当月总工时。
+    # 这是财务逐人分摊工资时直接乘的那个比例。
+    # 列按「项目编号」排序（不是按工时），这样逐月对比时同一项目始终在同一列。
+    mat_projects = sorted(project_rows, key=lambda p: (p['code'], p['name']))
+    proj_cols = [{'code': p['code'], 'name': p['name']} for p in mat_projects]
+    col_idx = {(p['code'], p['name']): i for i, p in enumerate(mat_projects)}
+    ppr_by_person = {}
+    for (code, name, uid), v in per_project_person.items():
+        ppr_by_person.setdefault(uid, {})[(code, name)] = v['rd']
+    matrix_rows = []
+    for uid, p in per_person.items():
+        p_tot = (p.get('rd', 0) or 0) + (p.get('nrd', 0) or 0)
+        cells = [0.0] * len(proj_cols)
+        for key, rd_h in (ppr_by_person.get(uid) or {}).items():
+            i = col_idx.get(key)
+            if i is not None:
+                cells[i] = _ratio(rd_h, p_tot)
+        matrix_rows.append({
+            'name': p.get('name', '') or '',
+            'jobTitle': p.get('jobTitle', '') or '',
+            'personTotal': round(p_tot, 1),
+            'rd': round(p.get('rd', 0) or 0, 1),
+            'nrd': round(p.get('nrd', 0) or 0, 1),
+            'rdRatio': _ratio(p.get('rd', 0), p_tot),
+            'nrdRatio': _ratio(p.get('nrd', 0), p_tot),
+            'cells': cells,
+        })
+    matrix_rows.sort(key=lambda x: (-x['rd'], x['name']))
+
     quota_days_total = sum(p['quotaDays'] for p in person_rows)
     days_total = sum(p['days'] for p in person_rows)
 
@@ -1202,6 +1232,13 @@ def month_summary(month_str=None, exclude_ids=None):
         'detail': detail,
         'perPerson': person_rows, 'perProject': project_rows,
         'perProjectPerson': project_person_rows,
+        'ratioMatrix': {
+            'projects': proj_cols,
+            'rows': matrix_rows,
+            # 页脚：各项目工时与占全月总工时比例（顺序必须与矩阵列一致）
+            'projectHours': [p['rd'] for p in mat_projects],
+            'projectRatioOfMonth': [p['ratioOfMonthTotal'] for p in mat_projects],
+        },
         'breakdown': {
             'rdHours': round(rd_total, 1), 'nrdHours': round(nrd_total, 1),
             'totalHours': round(total_hours, 1),

@@ -276,70 +276,111 @@ def make_month_workbook(data):
     nc.alignment = LEFT_WRAP
     ws3.row_dimensions[note_r].height = 34
 
-    # ------------- 人员 × 项目 研发工时明细（供人事/财务逐人分摊工资） -------------
-    ppr = data.get('perProjectPerson') or []
-    if ppr:
-        # 列宽微调：让「姓名」「岗位」两列放得下
-        ws3.column_dimensions['C'].width = 12
-        ws3.column_dimensions['D'].width = 14
-
+    # ------------- 人员 × 项目 工时占比矩阵（行=人，列=项目） -------------
+    # 单元格 = 该人在该项目的研发工时 ÷ 该人当月总工时。
+    # 人事/财务拿「该人月人工成本 × 单元格」就是该项目应归集的人工成本。
+    mat = data.get('ratioMatrix') or {}
+    mrows = mat.get('rows') or []
+    mcols = mat.get('projects') or []
+    if mrows and mcols:
         b2 = note_r + 2
-        _title_row(ws3, b2, '人员研发工时明细（按项目；供人事/财务逐人分摊工资）', 8)
-        h2b = ['项目编号', '项目名称', '姓名', '岗位', '本项目研发工时',
-               '本人当月总工时', '占本人总工时', '占本项目研发工时']
-        for i, h in enumerate(h2b, start=1):
+        n_col = 3 + len(mcols) + 2          # 姓名 岗位 总工时 + 各项目 + 研发合计 + 非研发
+        # 列宽：姓名/岗位/总工时给足，项目列统一 13
+        ws3.column_dimensions['A'].width = 12
+        ws3.column_dimensions['B'].width = 14
+        ws3.column_dimensions['C'].width = 14
+        for _i in range(len(mcols) + 2):
+            ws3.column_dimensions[get_column_letter(4 + _i)].width = 13
+        _title_row(ws3, b2, '人员研发工时占比矩阵（行=人员，列=项目；'
+                            '单元格 = 该项目研发工时 ÷ 本人当月总工时）', n_col)
+
+        # 表头
+        head = ['姓名', '岗位', '本人当月总工时']
+        head += [p['code'] for p in mcols]
+        head += ['研发合计', '非研发占比']
+        for i, h in enumerate(head, start=1):
             c = ws3.cell(row=b2 + 1, column=i, value=h)
             c.font = HEADER_FONT
             c.fill = HEADER_FILL
             c.border = BORDER
             c.alignment = CENTER_WRAP
-        ws3.row_dimensions[b2 + 1].height = 30
+        ws3.row_dimensions[b2 + 1].height = 34
 
-        for i, x in enumerate(ppr):
+        # 数据行
+        for i, x in enumerate(mrows):
             r = b2 + 2 + i
-            ws3.cell(row=r, column=1, value=x['code'])
-            ws3.cell(row=r, column=2, value=x['name'])
-            ws3.cell(row=r, column=3, value=x['personName'])
-            ws3.cell(row=r, column=4, value=x['jobTitle'])
-            ws3.cell(row=r, column=5, value=x['rd'])
-            ws3.cell(row=r, column=6, value=x['personTotal'])
-            ws3.cell(row=r, column=7, value=(x['ratioOfPerson'] or 0) / 100.0)
-            ws3.cell(row=r, column=8, value=(x['ratioOfProject'] or 0) / 100.0)
-            _style_row(ws3, r, 8, fill=(ZEBRA_FILL if i % 2 == 1 else None))
-            ws3.cell(row=r, column=2).alignment = LEFT_WRAP
-            ws3.cell(row=r, column=3).alignment = CENTER
-            ws3.cell(row=r, column=4).alignment = CENTER_WRAP
-            ws3.cell(row=r, column=5).number_format = '0.##'
-            ws3.cell(row=r, column=6).number_format = '0.##'
-            ws3.cell(row=r, column=7).number_format = '0.0000%'
-            ws3.cell(row=r, column=8).number_format = '0.0000%'
+            ws3.cell(row=r, column=1, value=x['name'])
+            ws3.cell(row=r, column=2, value=x['jobTitle'])
+            ws3.cell(row=r, column=3, value=x['personTotal'])
+            ws3.cell(row=r, column=3).number_format = '0.##'
+            for j, v in enumerate(x['cells']):
+                c = ws3.cell(row=r, column=4 + j, value=(v or 0) / 100.0)
+                c.number_format = '0.0000%'
+            c1 = ws3.cell(row=r, column=4 + len(mcols),
+                          value=(x['rdRatio'] or 0) / 100.0)
+            c1.number_format = '0.0000%'
+            c1.font = Font(name=FONT_NAME, size=config.REPORT_BODY_SIZE,
+                           bold=True, color='FF1F2329')
+            c2 = ws3.cell(row=r, column=5 + len(mcols),
+                          value=(x['nrdRatio'] or 0) / 100.0)
+            c2.number_format = '0.0000%'
+            _style_row(ws3, r, n_col, fill=(ZEBRA_FILL if i % 2 == 1 else None))
+            ws3.cell(row=r, column=1).alignment = CENTER
+            ws3.cell(row=r, column=2).alignment = CENTER_WRAP
             ws3.row_dimensions[r].height = 20
 
-        tr2 = b2 + 2 + len(ppr)
-        ws3.cell(row=tr2, column=1, value='合计')
-        ws3.cell(row=tr2, column=2,
-                 value='%d 个项目 / %d 条人员-项目记录'
-                       % (len(data['perProject']), len(ppr)))
-        ws3.cell(row=tr2, column=5, value=round(sum(x['rd'] for x in ppr), 1))
-        _style_row(ws3, tr2, 8, font=TOTAL_FONT, fill=TOTAL_FILL, border=TOTAL_BORDER)
-        ws3.cell(row=tr2, column=5).number_format = '0.##'
-        ws3.cell(row=tr2, column=3).value = ''
-        ws3.cell(row=tr2, column=4).value = ''
-        ws3.row_dimensions[tr2].height = 22
+        # 页脚 1：各项目工时合计（绝对值，便于和上面项目汇总对账）
+        fr = b2 + 2 + len(mrows)
+        ws3.cell(row=fr, column=1, value='工时合计')
+        ws3.cell(row=fr, column=3, value=round(sum(x['personTotal'] for x in mrows), 1))
+        ws3.cell(row=fr, column=3).number_format = '0.##'
+        for j, h in enumerate(mat.get('projectHours') or []):
+            c = ws3.cell(row=fr, column=4 + j, value=h)
+            c.number_format = '0.##'
+        ws3.cell(row=fr, column=4 + len(mcols),
+                 value=round(sum(x['rd'] for x in mrows), 1)).number_format = '0.##'
+        _style_row(ws3, fr, n_col, font=TOTAL_FONT, fill=TOTAL_FILL,
+                   border=TOTAL_BORDER)
+        ws3.row_dimensions[fr].height = 22
 
-        # 用法说明——这是把上面那张表变成"准确分摊"的关键
-        n2 = tr2 + 2
-        ws3.merge_cells(start_row=n2, start_column=1, end_row=n2, end_column=9)
+        # 页脚 2：各项目占全月总工时比例（全公司口径，和原来的项目汇总列一致）
+        fr2 = fr + 1
+        ws3.cell(row=fr2, column=1, value='占全月总工时')
+        for j, v in enumerate(mat.get('projectRatioOfMonth') or []):
+            c = ws3.cell(row=fr2, column=4 + j, value=(v or 0) / 100.0)
+            c.number_format = '0.0000%'
+        ws3.cell(row=fr2, column=4 + len(mcols),
+                 value=(bd.get('rdRatio') or 0) / 100.0).number_format = '0.0000%'
+        cb = ws3.cell(row=fr2, column=5 + len(mcols),
+                      value=(bd.get('nrdRatio') or 0) / 100.0)
+        cb.number_format = '0.0000%'
+        _style_row(ws3, fr2, n_col, font=TOTAL_FONT, fill=SUB_FILL)
+        ws3.row_dimensions[fr2].height = 20
+
+        # 编号 → 名称对照（项目名太长，列头只放编号）
+        lg = fr2 + 2
+        ws3.merge_cells(start_row=lg, start_column=1, end_row=lg, end_column=n_col)
+        lg_text = '项目编号对照：' + '；'.join(
+            '%s = %s' % (p['code'], p['name']) for p in mcols)
+        c = ws3.cell(row=lg, column=1, value=lg_text)
+        c.font = NOTE_FONT
+        c.alignment = LEFT_WRAP
+        ws3.row_dimensions[lg].height = 30
+
+        # 用法说明
+        n2 = lg + 1
+        ws3.merge_cells(start_row=n2, start_column=1, end_row=n2, end_column=n_col)
         nc2 = ws3.cell(
             row=n2, column=1,
             value='工资归集用法：本项目应归集人工成本 = 该人当月人工成本（工资薪金 + 单位承担的五险一金）'
-                  ' × 「占本人总工时」。逐人逐项目算完再相加，即等于全部研发人工成本。'
-                  '注意分母是「本人当月总工时」而不是全公司研发工时——'
-                  '若用「项目研发工时 ÷ 全公司研发工时 × 工资总额」，会假设所有人时薪相同，'
+                  ' × 本表中「该人 × 该项目」的单元格。逐人逐项目算完再相加，即等于全部研发人工成本；'
+                  '每行「研发合计 + 非研发占比 = 100%」。'
+                  '分母是「本人当月总工时」，不是全公司研发工时——'
+                  '若用「项目研发工时 ÷ 全公司研发工时 × 工资总额」，等于假设所有人时薪相同，'
                   '各人薪酬差异越大、误差越大（税务口径要求按各人实际工时占比分配）。')
         nc2.font = NOTE_FONT
         nc2.alignment = LEFT_WRAP
-        ws3.row_dimensions[n2].height = 48
+        ws3.row_dimensions[n2].height = 56
 
     # -------------------------------------------------- Sheet4 填报周期
     rows = data.get('periodRows') or []

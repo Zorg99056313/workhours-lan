@@ -494,33 +494,49 @@ def main():
         check(abs(v[7] - bd['rdRatio'] / 100.0) < 0.001,
               '占全月工时比例 %.1f%%（= 全月研发占比）' % (v[7] * 100))
 
-    # v1.5.4：项目汇总里必须有「人员研发工时明细」区块
+    # v1.5.4：项目汇总里必须有「人员研发工时占比矩阵」（行=人，列=项目）
     trow = None
     for _r in range(1, ws3.max_row + 1):
         _v = ws3.cell(_r, 1).value
-        if isinstance(_v, str) and '人员研发工时明细' in _v:
+        if isinstance(_v, str) and '人员研发工时占比矩阵' in _v:
             trow = _r
             break
-    check(trow is not None, '项目汇总含「人员研发工时明细」区块')
+    check(trow is not None, '项目汇总含「人员研发工时占比矩阵」区块')
     if trow:
-        hdr_pp = [ws3.cell(trow + 1, c).value for c in range(1, 9)]
-        check(hdr_pp == ['项目编号', '项目名称', '姓名', '岗位', '本项目研发工时',
-                         '本人当月总工时', '占本人总工时', '占本项目研发工时'],
-              '明细表头 8 列正确', hdr_pp)
-        check(ws3.cell(trow + 2, 7).number_format == '0.0000%',
-              '「占本人总工时」为 4 位小数百分比')
-        check(ws3.cell(trow + 2, 8).number_format == '0.0000%',
-              '「占本项目研发工时」为 4 位小数百分比')
-        # 明细行数 + 合计行工时 = 全月研发工时
-        n_pp = len(pv.get('perProjectPerson') or [])
-        tot_row = trow + 2 + n_pp
-        check(ws3.cell(tot_row, 1).value == '合计', '明细有合计行')
-        check(abs((ws3.cell(tot_row, 5).value or 0) - bd['rdHours']) < 0.05,
-              '明细合计 = 全月研发工时（%s）' % ws3.cell(tot_row, 5).value)
-        # 用法说明必须存在（告诉财务怎么算，避免又用回工时占比×总额）
+        mat = pv.get('ratioMatrix') or {}
+        mcols = mat.get('projects') or []
+        mrows = mat.get('rows') or []
+        check(len(mcols) > 0 and len(mrows) > 0,
+              '矩阵有 %d 个项目列 × %d 个人员行' % (len(mcols), len(mrows)))
+        hdr_m = [ws3.cell(trow + 1, c).value for c in range(1, 4 + len(mcols) + 2)]
+        want_m = ['姓名', '岗位', '本人当月总工时'] + [p['code'] for p in mcols] \
+            + ['研发合计', '非研发占比']
+        check(hdr_m == want_m, '矩阵表头正确（行=人，列=项目）', hdr_m)
+        check(ws3.cell(trow + 2, 4).number_format == '0.0000%',
+              '单元格占比为 4 位小数百分比')
+        check(ws3.cell(trow + 2, 4 + len(mcols)).number_format == '0.0000%',
+              '「研发合计」为 4 位小数百分比')
+        # 每行 研发合计 + 非研发 = 100%
+        check(all(abs(x['rdRatio'] + x['nrdRatio'] - 100) < 0.0002 for x in mrows),
+              '每行「研发合计 + 非研发占比 = 100%」')
+        # 每行各项目占比之和 = 研发合计
+        check(all(abs(sum(x['cells']) - x['rdRatio']) < 0.0002 for x in mrows),
+              '每行各项目占比之和 = 研发合计')
+        # 页脚
+        fr_ = trow + 2 + len(mrows)
+        check(ws3.cell(fr_, 1).value == '工时合计', '有「工时合计」页脚')
+        check(abs((ws3.cell(fr_, 4 + len(mcols)).value or 0) - bd['rdHours']) < 0.05,
+              '页脚研发合计 = 全月研发工时（%s）'
+              % ws3.cell(fr_, 4 + len(mcols)).value)
+        check(ws3.cell(fr_ + 1, 1).value == '占全月总工时', '有「占全月总工时」页脚')
+        # 项目编号对照 + 用法说明
+        has_map = any(
+            isinstance(ws3.cell(_r, 1).value, str) and '项目编号对照' in ws3.cell(_r, 1).value
+            for _r in range(fr_, min(fr_ + 8, ws3.max_row + 1)))
+        check(has_map, '含「项目编号对照」')
         has_tip = any(
             isinstance(ws3.cell(_r, 1).value, str) and '工资归集用法' in ws3.cell(_r, 1).value
-            for _r in range(tot_row, min(tot_row + 6, ws3.max_row + 1)))
+            for _r in range(fr_, min(fr_ + 8, ws3.max_row + 1)))
         check(has_tip, '含「工资归集用法」说明')
 
     print('\n=== 14. 人员勾选 ===')

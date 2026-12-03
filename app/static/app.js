@@ -1021,29 +1021,48 @@
         (s.leaveTotal ? '；另有休假 <b>' + s.leaveTotal + '</b> 小时（0 工时）' : '') +
         '。「研发工时占比」= 本项目研发工时 ÷ 本项目总工时；「占全月工时比例」= 本项目研发工时 ÷ 全月总工时，可直接作为研发费用归集比例。合计行为按列求和。</div>';
 
-    // 人员 × 项目 研发工时明细（人事/财务逐人分摊工资用）
-    var ppr = d.perProjectPerson || [];
+    // 人员 × 项目 工时占比矩阵（人事/财务逐人分摊工资用）
+    var mat = d.ratioMatrix || { projects: [], rows: [] };
+    var mcols = mat.projects || [];
+    var mrows = mat.rows || [];
     html += '<div class="card-title" style="font-size:14px;margin:18px 0 8px">' +
-      '人员研发工时明细 <small class="muted">（按项目；供人事/财务逐人分摊工资）</small></div>' +
-      (ppr.length ? '<div class="tbl-wrap"><table><thead><tr>' +
-        '<th>项目编号</th><th class="left">项目名称</th><th>姓名</th><th>岗位</th>' +
-        '<th>本项目研发工时</th><th>本人当月总工时</th><th>占本人总工时</th>' +
-        '<th>占本项目研发工时</th></tr></thead><tbody>' +
-        ppr.map(function (x) {
-          return '<tr><td>' + esc(x.code) + '</td>' + nameCell(x.name) +
-            '<td>' + esc(x.personName) + '</td><td>' + esc(x.jobTitle || '—') + '</td>' +
-            '<td class="num">' + x.rd + '</td><td class="num">' + x.personTotal + '</td>' +
-            '<td class="num"><b>' + x.ratioOfPerson + '%</b></td>' +
-            '<td class="num">' + x.ratioOfProject + '%</td></tr>';
-        }).join('') + '</tbody><tfoot><tr><td>合计</td><td>' +
-        d.perProject.length + ' 个项目 / ' + ppr.length + ' 条记录</td>' +
-        '<td></td><td></td><td class="num">' +
-        (function () { var t = 0; ppr.forEach(function (x) { t += x.rd; });
-          return Math.round(t * 10) / 10; })() +
-        '</td><td></td><td></td><td></td></tr></tfoot></table></div>' +
+      '人员研发工时占比矩阵 <small class="muted">（行=人员，列=项目；单元格 = 该项目工时 ÷ 本人总工时）</small></div>' +
+      (mrows.length && mcols.length ? '<div class="tbl-wrap"><table><thead><tr>' +
+        '<th>姓名</th><th>岗位</th><th>本人当月总工时</th>' +
+        mcols.map(function (p) {
+          return '<th title="' + esc(p.name) + '">' + esc(p.code) + '</th>';
+        }).join('') +
+        '<th>研发合计</th><th>非研发占比</th></tr></thead><tbody>' +
+        mrows.map(function (x) {
+          return '<tr><td>' + esc(x.name) + '</td><td>' + esc(x.jobTitle || '—') + '</td>' +
+            '<td class="num">' + x.personTotal + '</td>' +
+            x.cells.map(function (v) {
+              return '<td class="num">' + (v ? v + '%' : '—') + '</td>';
+            }).join('') +
+            '<td class="num"><b>' + x.rdRatio + '%</b></td>' +
+            '<td class="num">' + x.nrdRatio + '%</td></tr>';
+        }).join('') + '</tbody><tfoot>' +
+        '<tr><td>工时合计</td><td></td><td class="num">' +
+        (function () { var t = 0; mrows.forEach(function (x) { t += x.personTotal; });
+          return Math.round(t * 10) / 10; })() + '</td>' +
+        (mat.projectHours || []).map(function (h) {
+          return '<td class="num">' + h + '</td>';
+        }).join('') + '<td class="num"><b>' +
+        (function () { var t = 0; mrows.forEach(function (x) { t += x.rd; });
+          return Math.round(t * 10) / 10; })() + '</b></td><td></td></tr>' +
+        '<tr><td>占全月总工时</td><td></td><td></td>' +
+        (mat.projectRatioOfMonth || []).map(function (v) {
+          return '<td class="num">' + v + '%</td>';
+        }).join('') + '<td class="num"><b>' + (bd.rdRatio || 0) + '%</b></td>' +
+        '<td class="num">' + (bd.nrdRatio || 0) + '%</td></tr></tfoot></table></div>' +
+        '<div class="notice info" style="margin-top:10px">' +
+        '<b>项目编号对照：</b>' + mcols.map(function (p) {
+          return esc(p.code) + ' = ' + esc(p.name);
+        }).join('；') + '</div>' +
         '<div class="notice info" style="margin-top:10px">' +
         '<b>工资归集用法：</b>本项目应归集人工成本 = 该人当月人工成本（工资薪金 + 单位承担的五险一金）' +
-        ' × 「占本人总工时」。逐人逐项目算完再相加，即等于全部研发人工成本。<br>' +
+        ' × 本表中「该人 × 该项目」的单元格。逐人逐项目算完再相加，即等于全部研发人工成本；' +
+        '每行「研发合计 + 非研发占比 = 100%」。<br>' +
         '分母是「本人当月总工时」，不是全公司研发工时 —— ' +
         '若用「项目研发工时 ÷ 全公司研发工时 × 工资总额」，等于假设所有人时薪相同，' +
         '各人薪酬差异越大误差越大。</div>'
