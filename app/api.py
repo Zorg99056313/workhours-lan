@@ -58,7 +58,7 @@ def _lan_addresses():
 
 # ================================================================ 各个接口
 def h_ping(ctx, q, body):
-    return {'ok': True, 'name': config.SERVER_NAME, 'version': '1.5.3',
+    return {'ok': True, 'name': config.SERVER_NAME, 'version': '1.5.4',
             'time': datex.now_str(), 'lanAddresses': _lan_addresses(),
             'monthCycleStartDay': datex.cycle_start_day(),
             'currentMonth': datex.month_key(date.today())}
@@ -341,6 +341,7 @@ def h_admin_preview(ctx, q, body):
         'stats': data['stats'], 'breakdown': data['breakdown'],
         'perPerson': data['perPerson'],
         'perProject': data['perProject'],
+        'perProjectPerson': data.get('perProjectPerson') or [],
         'detailSample': data['detail'][:20],
         'periods': report.month_period_rows(month, excl),
         'months': _available_months(),

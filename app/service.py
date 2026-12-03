@@ -1077,6 +1077,7 @@ def month_summary(month_str=None, exclude_ids=None):
     detail = []
     per_person = {}
     per_project = {}
+    per_project_person = {}
     project_people = set()
     rd_total = nrd_total = 0.0
 
@@ -1122,6 +1123,11 @@ def month_summary(month_str=None, exclude_ids=None):
             pr['nrd'] += (r['nrd_hours'] or 0)
             pr['people'].add(r['user_id'])
             pr['times'] += 1
+            # 「人员 × 项目」交叉：谁在这个项目上投入了多少研发工时
+            if is_rd:
+                pk = (code, (r['proj_name'] or '未知项目'), r['user_id'])
+                pp = per_project_person.setdefault(pk, {'rd': 0.0})
+                pp['rd'] += (r['rd_hours'] or 0)
 
     for u in db.rows('SELECT * FROM users WHERE active = 1 AND track_hours = 1'):
         if u['id'] in excl:
@@ -1162,6 +1168,29 @@ def month_summary(month_str=None, exclude_ids=None):
         })
     project_rows.sort(key=lambda x: -x['rd'])
 
+    # ---------------- 人员 × 项目 研发工时明细（供人事/财务逐人分摊工资） ----------------
+    # 关键：分母用「本人当月总工时」，而不是全公司研发总工时。
+    # 这样财务拿「月人工成本 × 占本人总工时」就能得到该人在该项目应归集的金额，
+    # 逐人算完相加 = 全部研发人工成本，不会因为各人薪酬不同而产生分摊误差。
+    proj_rd_map = {(p['code'], p['name']): p['rd'] for p in project_rows}
+    proj_order = {(p['code'], p['name']): i for i, p in enumerate(project_rows)}
+    project_person_rows = []
+    for (code, name, uid), v in per_project_person.items():
+        p = per_person.get(uid) or {}
+        p_tot = (p.get('rd', 0) or 0) + (p.get('nrd', 0) or 0)
+        project_person_rows.append({
+            'code': code, 'name': name,
+            'personId': uid,
+            'personName': p.get('name', '') or '',
+            'jobTitle': p.get('jobTitle', '') or '',
+            'rd': round(v['rd'], 1),
+            'personTotal': round(p_tot, 1),
+            'ratioOfPerson': _ratio(v['rd'], p_tot),
+            'ratioOfProject': _ratio(v['rd'], proj_rd_map.get((code, name), 0)),
+        })
+    project_person_rows.sort(
+        key=lambda x: (proj_order.get((x['code'], x['name']), 999), -x['rd']))
+
     quota_days_total = sum(p['quotaDays'] for p in person_rows)
     days_total = sum(p['days'] for p in person_rows)
 
@@ -1172,6 +1201,7 @@ def month_summary(month_str=None, exclude_ids=None):
         'cycleDays': info['cycle_days'],
         'detail': detail,
         'perPerson': person_rows, 'perProject': project_rows,
+        'perProjectPerson': project_person_rows,
         'breakdown': {
             'rdHours': round(rd_total, 1), 'nrdHours': round(nrd_total, 1),
             'totalHours': round(total_hours, 1),

@@ -12,4 +12,4 @@ _vendor = os.path.join(os.path.dirname(_here), 'vendor')
 if os.path.isdir(_vendor) and _vendor not in sys.path:
     sys.path.insert(0, _vendor)
 
-__version__ = '1.5.3'
+__version__ = '1.5.4'

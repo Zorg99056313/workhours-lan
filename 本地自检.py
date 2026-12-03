@@ -404,6 +404,42 @@ def main():
         check(abs(manual - got) <= 0.0001,
               '占全月比例误差 ≤0.0001（手算 %.6f vs 接口 %s）' % (manual, got))
 
+    # v1.5.4：人员 × 项目 研发工时明细（供人事/财务逐人分摊工资）
+    ppr = pv.get('perProjectPerson') or []
+    check(len(ppr) > 0, '有「人员 × 项目」研发工时明细（%d 条）' % len(ppr))
+    if ppr:
+        need = {'code', 'name', 'personName', 'jobTitle', 'rd',
+                'personTotal', 'ratioOfPerson', 'ratioOfProject'}
+        check(need <= set(ppr[0].keys()), '明细字段齐全', sorted(ppr[0].keys()))
+        # 闭合 1：明细工时合计 = 全月研发工时
+        s_pp = round(sum(x['rd'] for x in ppr), 1)
+        check(abs(s_pp - bd['rdHours']) < 0.05,
+              '明细研发工时合计 = 全月研发工时（%s vs %s）' % (s_pp, bd['rdHours']))
+        # 闭合 2：逐项目汇总一致
+        okp = True
+        for p in pv['perProject']:
+            sub = [x for x in ppr if (x['code'], x['name']) == (p['code'], p['name'])]
+            if abs(round(sum(x['rd'] for x in sub), 1) - p['rd']) > 0.05:
+                okp = False
+        check(okp, '逐项目：明细工时之和 = 该项目研发工时')
+        # 闭合 3：逐人汇总一致
+        bp = {}
+        for x in ppr:
+            bp[x['personName']] = bp.get(x['personName'], 0) + x['rd']
+        okq = all(abs(round(bp.get(p['name'], 0), 1) - p['rd']) <= 0.05
+                  for p in pv['perPerson'])
+        check(okq, '逐人：各项目工时之和 = 该人研发工时')
+        # 占本项目比例逐项目合计 100%
+        okr = True
+        for p in pv['perProject']:
+            sub = [x for x in ppr if (x['code'], x['name']) == (p['code'], p['name'])]
+            if abs(sum(x['ratioOfProject'] for x in sub) - 100) > 0.01:
+                okr = False
+        check(okr, '逐项目：「占本项目研发工时」合计 = 100%')
+        # 分母必须是「本人总工时」，不能是项目工时
+        check(all(abs(x['rd'] - x['personTotal'] * x['ratioOfPerson'] / 100) < 0.11
+                  for x in ppr), '「占本人总工时」分母为本人总工时')
+
     code, r = call('POST', '/api/admin/report', {'month': MONTH}, admin)
     check(code == 200 and r['data']['fileName'], '一键生成成功')
     gen = r['data']
@@ -457,6 +493,35 @@ def main():
         check(abs(v[6] - 1.0) < 0.001, '研发工时占比 %.0f%%' % (v[6] * 100))
         check(abs(v[7] - bd['rdRatio'] / 100.0) < 0.001,
               '占全月工时比例 %.1f%%（= 全月研发占比）' % (v[7] * 100))
+
+    # v1.5.4：项目汇总里必须有「人员研发工时明细」区块
+    trow = None
+    for _r in range(1, ws3.max_row + 1):
+        _v = ws3.cell(_r, 1).value
+        if isinstance(_v, str) and '人员研发工时明细' in _v:
+            trow = _r
+            break
+    check(trow is not None, '项目汇总含「人员研发工时明细」区块')
+    if trow:
+        hdr_pp = [ws3.cell(trow + 1, c).value for c in range(1, 9)]
+        check(hdr_pp == ['项目编号', '项目名称', '姓名', '岗位', '本项目研发工时',
+                         '本人当月总工时', '占本人总工时', '占本项目研发工时'],
+              '明细表头 8 列正确', hdr_pp)
+        check(ws3.cell(trow + 2, 7).number_format == '0.0000%',
+              '「占本人总工时」为 4 位小数百分比')
+        check(ws3.cell(trow + 2, 8).number_format == '0.0000%',
+              '「占本项目研发工时」为 4 位小数百分比')
+        # 明细行数 + 合计行工时 = 全月研发工时
+        n_pp = len(pv.get('perProjectPerson') or [])
+        tot_row = trow + 2 + n_pp
+        check(ws3.cell(tot_row, 1).value == '合计', '明细有合计行')
+        check(abs((ws3.cell(tot_row, 5).value or 0) - bd['rdHours']) < 0.05,
+              '明细合计 = 全月研发工时（%s）' % ws3.cell(tot_row, 5).value)
+        # 用法说明必须存在（告诉财务怎么算，避免又用回工时占比×总额）
+        has_tip = any(
+            isinstance(ws3.cell(_r, 1).value, str) and '工资归集用法' in ws3.cell(_r, 1).value
+            for _r in range(tot_row, min(tot_row + 6, ws3.max_row + 1)))
+        check(has_tip, '含「工资归集用法」说明')
 
     print('\n=== 14. 人员勾选 ===')
     code, r = call('GET', '/api/admin/users', token=admin)
