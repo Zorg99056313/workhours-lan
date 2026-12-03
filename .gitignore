@@ -75,3 +75,9 @@ _build/e2e/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# 打包源码里的编译/测试产物（源码本身要入库）
+打包源码/__pycache__/
+打包源码/*.pyc
+打包源码/e2e_*.log
+打包源码/e2e_*report*.xlsx
